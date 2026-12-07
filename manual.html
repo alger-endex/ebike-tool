@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Endex eBike Tool — 操作說明書 v1.5.19</title>
+<title>Endex eBike Tool — 操作說明書 v1.5.20</title>
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -111,8 +111,8 @@ kbd{display:inline-block;background:#e2e8f0;border:1px solid #cbd5e1;border-bott
 <div class="cover">
   <div class="cover-logo">Endex eBike Tool</div>
   <div class="cover-sub">電動自行車控制器參數設定工具</div>
-  <div class="cover-ver">操作說明書 v1.5.19</div>
-  <div class="cover-date">2026-11-18</div>
+  <div class="cover-ver">操作說明書 v1.5.20</div>
+  <div class="cover-date">2026-12-07</div>
 </div>
 
 <!-- TOC -->
@@ -713,6 +713,18 @@ Key_production=False</pre>
   </thead>
   <tbody>
     <tr>
+      <td><strong>v1.5.20</strong></td>
+      <td>2026-12-07</td>
+      <td>
+        <ul>
+          <li>標準 CAN 設定檔（<code>parameter.ini</code>）依 CAN 韌體 v3.14（Release_EndexCAN <code>37558704</code>）更新回充參數（Issue #5）：0x0361 為回充 q 軸電流上限（0.01 A），0x0362 改名「Recharge battery max current」、單位由 W 改為 0.01 A（回充電池電流上限）；兩者 0 = 不回充，同為 0 時韌體進入絕對不回灌模式；要回到 v3.13 以前的回充行為請設 0x0361 = 320、0x0362 = 300。v1.5.19 誤標為「目前韌體未使用」（當時對照的韌體版本早於 v3.14），一併更正</li>
+          <li>0x0361／0x0362 取消隱藏：v3.14 起會影響停車與限速時是否回充，使用者模式也可看到與修改</li>
+          <li>0x0108 說明補充：低半字節 = 2 的停車制動自 CAN v3.14 起受 0x0361／0x0362 限制，任一為 0 時等同 1</li>
+          <li>UART（ENEBDV01/11）與 Schaca（ENEBDV04）設定檔不變：兩條線韌體的 0x0361／0x0362 仍為舊定義</li>
+        </ul>
+      </td>
+    </tr>
+    <tr>
       <td><strong>v1.5.19</strong></td>
       <td>2026-11-18</td>
       <td>
@@ -1083,7 +1095,7 @@ Key_production=False</pre>
 </table>
 
 <div style="margin-top:60px;padding-top:20px;border-top:1px solid var(--border);text-align:center;color:var(--text-dim);font-size:12px">
-  Endex eBike Tool 操作說明書 v1.5.19 &nbsp;｜&nbsp; 2026-11-18
+  Endex eBike Tool 操作說明書 v1.5.20 &nbsp;｜&nbsp; 2026-12-07
 </div>
 
 </div>
