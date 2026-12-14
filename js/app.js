@@ -191,7 +191,7 @@ document.getElementById('btnClose').addEventListener('click', async () => {
 });
 
 function setDot(connected) {
-  if (!connected) { setTsStatus('unknown'); tsAutoSilentDone = false; }
+  if (!connected) { setTsStatus('unknown'); tsAutoSilentDone = false; setCtrlFw(null, null); }
   const dot = document.getElementById('statusDot');
   dot.classList.toggle('connected',    connected);
   dot.classList.toggle('disconnected', !connected);
@@ -694,6 +694,7 @@ async function performRead(isRetryAfterModelSwitch = false, switchNote = null) {
   let modelCheckLine = null;
   if (!sigAddrsFailed) {
     const readSig     = decodeSig(state.showPara ? state.paraList : state.hrList);
+    setCtrlFw(readSig);   // the controller temperature offset follows the SIG (mosOffset)
     const expectedIds = MODEL_PRODUCT_IDS[model] || [];
     const modelOk      = expectedIds.length === 0 || expectedIds.includes(readSig);
     const modelLabel   = MODEL_LABELS[model] || model;
@@ -1166,7 +1167,9 @@ async function readDeviceSig() {
     if (val === null || val === false) return { sig: null, failedIdx: i };
     items.push({ data: val });
   }
-  return { sig: decodeSig(items) };
+  const sig = decodeSig(items);
+  setCtrlFw(sig);   // the controller temperature offset follows the SIG (mosOffset)
+  return { sig };
 }
 
 async function retryOp(maxRetries, fn, stopIf = null) {
@@ -1805,7 +1808,7 @@ document.querySelectorAll('[data-close="modalDriverStatus"]').forEach(btn => {
   });
 });
 
-function startDrvMonitor() {
+async function startDrvMonitor() {
   drvMonitorActive = true;
   const btn = document.getElementById('btnDrvMonitor');
   btn.textContent = '⏹ 停止監控';
@@ -1813,6 +1816,10 @@ function startDrvMonitor() {
   btn.classList.add('btn-danger');
   drvCurrentLog.length = 0;
   log('Driver Status 監控已開啟');
+  if (!ctrlFw.sig || !ctrlFw.version) await drvIdentify();
+  if (!drvMonitorActive) return;
+  log('控制器溫度偏移 −' + mosOffset(ctrlFw.sig, ctrlFw.version) +
+      '（SIG ' + (ctrlFw.sig || '未知') + '，版本 ' + (ctrlFw.version || '未知') + '）');
   drvMonitorLoop();
 }
 
@@ -1888,9 +1895,60 @@ function drvSet(id, txt) {
   if (el) el.textContent = txt;
 }
 
+// Controller (MOS) temperature, fault frame byte 4. The CAN protocol says °C + 40, but every controller shipped so
+// far sends °C + 36 (the CAN line up to v3.14, Schaca). ebike_g431 CAN-031 (NTC conversion redone) sends °C + 40.
+// The byte itself doesn't say which, so the offset follows the controller's SIG and firmware version (board #286 /
+// #303, Citty 2026-12-11: by firmware version). Same rule as the ToolR App (toolsb_gattc_gatts app/js/dash.js
+// MOS_40_FROM). Motor temperature (byte 5) has always been + 40.
+const MOS_OFF_OLD = 36, MOS_OFF_NEW = 40;
+// SIG -> first version that sends + 40, hex-coded like the controller's version words (0x0315 = v3.15).
+// ASSUMPTION: CAN-031 is not released yet; v3.15 is the release it is planned for (the same assumption as the App).
+// If it ships in another version, change the number here (and in the App's dash.js, tool_r toolr_analyzer.html).
+// A SIG that is not listed (Schaca ENEBDV04, UART lines) stays at + 36.
+const MOS_40_FROM = { ENEBDV02: 0x0315, ENEBDV12: 0x0315 };
+// The controller's version words are hex-coded: the hex digits are the version (MAJOR 0x0003, MINOR 0x0015 = v3.15)
+const fwVerText = (major, minor) =>
+  'V' + major.toString(16).toUpperCase().padStart(2, '0') + '.' + minor.toString(16).toUpperCase().padStart(2, '0');
+// version: "V03.15" (fwVerText). No SIG or no version known (not read yet, BLE, bootloader) -> + 36: that is what
+// every bike in the field sends today.
+function mosOffset(sig, version) {
+  const from = MOS_40_FROM[String(sig || '').trim().toUpperCase()];
+  const m = /^V([0-9A-F]{2})\.([0-9A-F]{2})/i.exec(String(version || '').trim());
+  if (from === undefined || !m) return MOS_OFF_OLD;
+  return parseInt(m[1] + m[2], 16) >= from ? MOS_OFF_NEW : MOS_OFF_OLD;
+}
+// What is known about the connected controller; cleared on disconnect, the version also after a burn
+const ctrlFw = { sig: null, version: null };
+function setCtrlFw(sig, version) {
+  if (sig !== undefined) ctrlFw.sig = sig && sig.length === 8 ? sig : null;
+  if (version !== undefined) ctrlFw.version = version || null;
+}
+
+// Driver Status needs the SIG and version for the temperature offset. Over the COM port, read whatever is missing
+// once when monitoring starts (SIG0~SIG3, then check_fw). Over BLE it is not asked: reading SIG0~SIG3 turns on the
+// ESP32 CAN ID filter, which drops the check_fw reply (0xB3), so BLE uses only what is already known.
+async function drvIdentify() {
+  if (state.serial === state.bleSerial) return;
+  try {
+    if (!ctrlFw.sig) {
+      const dev = await readDeviceSig();
+      if (dev.sig) setCtrlFw(dev.sig);
+    }
+    if (ctrlFw.sig && !ctrlFw.version) {
+      state.serial.clearBuffer();
+      await state.serial.write(buildBurnCanCheckFw(new Uint8Array(ctrlFw.sig.split('').map(c => c.charCodeAt(0)))));
+      await sleep(1);
+      const { r } = await readCanFrameById(0x000000B3, 1500);
+      // Only the application reports its own version ('@','A'); the bootloader doesn't run the temperature code
+      if (r && r.len >= 6 && r.data[0] + r.data[1] !== 130)
+        setCtrlFw(undefined, fwVerText(r.data[2] | (r.data[3] << 8), r.data[4] | (r.data[5] << 8)));
+    }
+  } catch { /* identification is best effort: the offset stays + 36 */ }
+}
+
 function drvUpdateFault(d) {
   const faultRag = (d[0] | (d[1] << 8)) >>> 0;
-  drvSet('drvDriverTemp', (d[4] - 40) + ' °C');
+  drvSet('drvDriverTemp', (d[4] - mosOffset(ctrlFw.sig, ctrlFw.version)) + ' °C');
   drvSet('drvMotorTemp',  (d[5] - 40) + ' °C');
   drvUpdateBits('drvFault', faultRag);
   drvUpdateBits('drvDRV',   faultRag);  // original uses fault_rag for DRV too
@@ -2631,6 +2689,8 @@ async function burnCheckFirmware(sig) {
       const minor = r.data[4] | (r.data[5] << 8);
       log('版本: V' + major.toString().padStart(2, '0') + '.' + minor.toString().padStart(2, '0') +
           (execState === 130 ? '  [Bootloader]' : '  [App]'));
+      // Only the application's own version sets the temperature offset (the bootloader doesn't run that code)
+      if (execState !== 130) setCtrlFw(undefined, fwVerText(major, minor));
       return execState === 130 ? 0 : 1;
     } else {
       await state.serial.write(buildBurnUartCheckFw(sig));
@@ -3057,6 +3117,7 @@ document.getElementById('btnBurn').addEventListener('click', async () => {
 
     setBurnProgress(100, '完成');
     log('✅ Burn Finished!  耗時: ' + burnElapsed());
+    setCtrlFw(undefined, null);   // new firmware: its version is read again before the temperature offset changes
 
     const jumpOk = await burnJumpToApp(sig);
     if (!jumpOk) log('⚠ Jump to App 失敗（燒錄已完成但無法驗證）');
