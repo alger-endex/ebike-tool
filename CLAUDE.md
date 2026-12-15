@@ -35,7 +35,7 @@ flow.html               — Standalone reference doc: read/write parameter seque
 appendix-ini.html       — Standalone reference doc: page.ini / parameter.ini field spec
 style.css               — Dark theme; CSS variables for colors/layout
 page.ini                — Tab/section definitions for parameter display
-parameter.ini           — Default hardware register (HRItem) definitions
+parameter.ini           — Default HRItem definitions = standard CAN line (ENEBDV02/12, model key '')
 parameter_ENEBDV01.ini  — Per-model HRItem variant for the UART line (ENEBDV01/11)
 parameter_ENEBDV04.ini  — Per-model HRItem variant for the ENEBDV04 (Schaca) motor
 js/
@@ -49,6 +49,8 @@ js/
 esp32h2/
   ble_bridge/ble_bridge.ino — ESP32-H2 (NimBLE) firmware: transparent BLE↔UART bridge to the motor controller
 ```
+
+All `js/*.js` files are classic `<script>` tags (no modules, no imports) sharing one global scope, loaded in a fixed order at the bottom of `index.html`: `paramData → ini → protocol → serial → ble → ui → app`. A new file must be added there, and it can only call globals from files loaded before it at load time.
 
 ### Data Flow
 
@@ -64,7 +66,7 @@ esp32h2/
 
 ### Multi-Model Support
 
-The `#selModel` dropdown selects the connected motor's model. `MODEL_FILES` (app.js) maps model → parameter INI filename; `MODEL_PRODUCT_IDS` maps model → expected `PRODUCT_SPECIFIED_ID` string(s) decoded from the SIG registers, used to verify the loaded INI actually matches the connected hardware. Cache keys in `localStorage` are namespaced per model.
+The `#selModel` dropdown selects the connected motor's model. `MODEL_FILES` (app.js) maps model → parameter INI filename; `MODEL_PRODUCT_IDS` maps model → expected `PRODUCT_SPECIFIED_ID` string(s) decoded from the SIG registers, used to verify the loaded INI actually matches the connected hardware. Cache keys in `localStorage` are namespaced per model. Models: `''` = standard CAN (ENEBDV02/12), `ENEBDV01` = UART (ENEBDV01/11), `ENEBDV04` = Schaca (CAN). A model's protocol is derived from its product ID by `sigProtocol()` (protocol.js): an odd last digit means UART, otherwise CAN.
 
 On a parameter read (`performRead()` in app.js), a SIG mismatch against a *known* other model auto-switches `#selModel`, reloads that model's INI, and retries the read once — unless `state.modelUserSelected` is set (true once the user has manually changed `#selModel`), in which case the mismatch is only logged so a deliberate manual choice is never silently overridden.
 
