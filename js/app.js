@@ -467,6 +467,7 @@ const RETIRED_ADDRESSES = {
 // - resetValue：寫這個值代表「回韌體預設」，韌體回填的是生效值，所以不比對回填值。
 const OPTIONAL_ADDRESSES = {
   0x0125: { since: 'CAN / UART 3.15', resetValue: 0xFFFF },
+  0x0373: { since: 'CAN 3.15' },
   0x041B: { since: 'Schaca 3.09' },
   0x041C: { since: 'Schaca 3.09' },
 };
