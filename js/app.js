@@ -11,7 +11,7 @@
 
 // All dependencies loaded via <script> tags in index.html
 
-const APP_VERSION = 'v1.5.20';
+const APP_VERSION = 'v1.5.24';
 
 // ─────────────────────────────────────────────────────────────
 //  Application state
@@ -94,6 +94,7 @@ function updateUiState() {
   setCtl('btnWrite', !connected || running, running ? busyMsg : connMsg);
 
   const canMsg = !connected ? connMsg : running ? busyMsg : '僅支援 CAN 模式';
+  setCtl('btnFaultHistory', !connected || running, running ? busyMsg : connMsg);
   ['btnDriverStatus', 'btnCalibrate', 'btnCalTrigger', 'btnTsDetect', 'btnTsSilent', 'btnTsResume'].forEach(id =>
     setCtl(id, !connected || !state.isCAN || running, canMsg));
 
@@ -190,7 +191,7 @@ document.getElementById('btnClose').addEventListener('click', async () => {
 });
 
 function setDot(connected) {
-  if (!connected) { setTsStatus('unknown'); tsAutoSilentDone = false; }
+  if (!connected) { setTsStatus('unknown'); tsAutoSilentDone = false; setCtrlFw(null, null); }
   const dot = document.getElementById('statusDot');
   dot.classList.toggle('connected',    connected);
   dot.classList.toggle('disconnected', !connected);
@@ -459,6 +460,19 @@ const RETIRED_ADDRESSES = {
   0x0416: '已退役 (UART v3.11+ / CAN 同批)，扭力靈敏度請用 0x0410',
 };
 
+// 只有較新韌體才有的位址（參數表照樣列出）：
+// - 舊韌體讀取回 0x83、寫入回 0x86 → 視為「此韌體沒有這個參數」，略過，不算失敗、不擋 SAVE。
+// - 寫入 / 匯出只用確實來自裝置讀取、CONFIG 匯入或手動輸入的值；舊 CONFIG 沒有這行時
+//   不寫入（控制器保留自己的值），避免把參數表的 0 寫進新韌體（0x0125 寫 0 = 關閉補償）。
+// - resetValue：寫這個值代表「回韌體預設」，韌體回填的是生效值，所以不比對回填值。
+const OPTIONAL_ADDRESSES = {
+  0x0125: { since: 'CAN / UART 3.15', resetValue: 0xFFFF },
+  0x0373: { since: 'CAN 3.15' },
+  0x041B: { since: 'Schaca 3.09' },
+  0x041C: { since: 'Schaca 3.09' },
+};
+const addrHex4 = a => a.toString(16).toUpperCase().padStart(4, '0');
+
 document.getElementById('btnImport').addEventListener('click', () => {
   pickFile('.txt,.csv', async (file) => {
     const entries = parseConfigTxt(await file.text());
@@ -480,6 +494,8 @@ document.getElementById('btnImport').addEventListener('click', () => {
       found.add(address);
       if (!state.showPara) {
         item.data = data;
+        item.valueKnown  = true;
+        item.unsupported = false;
         state.dataImport1.push({ address, data });
       } else {
         const existing = state.paraList.find(p => p.address === address);
@@ -489,7 +505,18 @@ document.getElementById('btnImport').addEventListener('click', () => {
       }
     }
 
-    const missingItems = state.hrList.filter(h => !found.has(h.address));
+    // 檔案沒有的「新韌體才有」位址：不算缺少，寫入時也不寫（控制器保留自己的值）
+    const optionalAbsent = state.hrList.filter(h => !found.has(h.address) && OPTIONAL_ADDRESSES[h.address]);
+    for (const h of optionalAbsent) {
+      if (!state.showPara) h.valueKnown = false;
+      else state.paraList = state.paraList.filter(p => p.address !== h.address);
+    }
+    const optionalNote = optionalAbsent.length
+      ? '檔案沒有（寫入時不寫、保留控制器目前值）: ' +
+        optionalAbsent.map(h => `${addrHex4(h.address)}（${OPTIONAL_ADDRESSES[h.address].since} 起）`).join(', ')
+      : null;
+
+    const missingItems = state.hrList.filter(h => !found.has(h.address) && !OPTIONAL_ADDRESSES[h.address]);
     const missing = missingItems.map(h => h.address.toString(16).toUpperCase().padStart(4, '0'));
 
     if (!state.showPara) { state.fileName1 = file.name; state.hrListSource   = 'import'; }
@@ -499,6 +526,7 @@ document.getElementById('btnImport').addEventListener('click', () => {
 
     if (missing.length) log('缺少地址: ' + missing.join(', '));
     if (extra.length)   log('多餘地址: ' + extra.join(', '));
+    if (optionalNote)   log(optionalNote);
     for (const msg of retired) log(msg);
     log(`匯入完成: ${file.name}`);
 
@@ -535,6 +563,7 @@ document.getElementById('btnImport').addEventListener('click', () => {
     ];
     if (missing.length) importLines.push('缺少地址列表: ' + missing.join(', '));
     if (extra.length)   importLines.push('多餘地址列表: ' + extra.join(', '));
+    if (optionalNote)   importLines.push(optionalNote);
     importLines.push(...retired);
     if (modelCheckLine) importLines.push(modelCheckLine);
     const importOk = missing.length === 0 && extra.length === 0;
@@ -543,9 +572,12 @@ document.getElementById('btnImport').addEventListener('click', () => {
 });
 
 document.getElementById('btnExport').addEventListener('click', async () => {
+  // 「新韌體才有」的位址沒有實際值時（舊韌體讀不到、舊 CONFIG 沒有）不匯出，
+  // 免得這份檔案日後匯入新韌體時把參數表的 0 寫進去。
   const list = state.showPara
     ? state.paraList
-    : state.hrList.map(h => ({ address: h.address, data: h.data }));
+    : state.hrList.filter(h => !OPTIONAL_ADDRESSES[h.address] || h.valueKnown)
+                  .map(h => ({ address: h.address, data: h.data }));
   if (!list.length) { alert('沒有資料可匯出'); return; }
   const content = serializeConfigTxt(list);
   if (window.showSaveFilePicker) {
@@ -599,6 +631,7 @@ async function performRead(isRetryAfterModelSwitch = false, switchNote = null) {
   setBusy(true);
   state.dataRead = [];
   const failed = [];
+  const unsupported = [];   // OPTIONAL_ADDRESSES 中此韌體回 0x83 的位址
   const total  = state.hrList.length;
   log('開始讀取...');
   clearImportDiffHighlight(state);
@@ -611,12 +644,22 @@ async function performRead(isRetryAfterModelSwitch = false, switchNote = null) {
       const v = await readCanParam(item.address);
       if (v === null && lastCanReadFail) failReasons.push(lastCanReadFail);
       return v;
-    }, () => state.isCAN && lastCanReadRejected);
+    }, () => state.isCAN ? lastCanReadRejected : lastUartReadRejected);
+    const rejected = state.isCAN ? lastCanReadRejected : lastUartReadRejected;
+    const opt = OPTIONAL_ADDRESSES[item.address];
 
-    if (data !== null) {
+    if (data === null && opt && rejected) {
+      // 舊韌體沒有這個位址：不算失敗；清掉舊值，寫入 / 匯出時略過
+      unsupported.push(addrHex4(item.address));
+      if (!state.showPara) { item.unsupported = true; item.valueKnown = false; }
+      else state.paraList = state.paraList.filter(p => p.address !== item.address);
+      log(`  ${addrHex4(item.address)} 此韌體沒有這個參數（${opt.since} 起才有），略過`);
+    } else if (data !== null) {
       state.dataRead.push({ address: item.address, data });
       if (!state.showPara) {
         item.data = data;
+        item.valueKnown  = true;
+        item.unsupported = false;
       } else {
         const p = state.paraList.find(p => p.address === item.address);
         if (p) p.data = data; else state.paraList.push({ address: item.address, data });
@@ -652,6 +695,7 @@ async function performRead(isRetryAfterModelSwitch = false, switchNote = null) {
   let modelCheckLine = null;
   if (!sigAddrsFailed) {
     const readSig     = decodeSig(state.showPara ? state.paraList : state.hrList);
+    setCtrlFw(readSig);   // the controller temperature offset follows the SIG (mosOffset)
     const expectedIds = MODEL_PRODUCT_IDS[model] || [];
     const modelOk      = expectedIds.length === 0 || expectedIds.includes(readSig);
     const modelLabel   = MODEL_LABELS[model] || model;
@@ -685,10 +729,11 @@ async function performRead(isRetryAfterModelSwitch = false, switchNote = null) {
 
   const readLines = [
     '共 ' + total + ' 個參數',
-    '成功: ' + (total - failed.length) + ' 個',
+    '成功: ' + (total - failed.length - unsupported.length) + ' 個',
     '失敗: ' + failed.length + ' 個',
   ];
   if (failed.length) readLines.push('失敗位址: ' + failed.join(', '));
+  if (unsupported.length) readLines.push('此韌體沒有的參數（略過，不算失敗）: ' + unsupported.join(', '));
   if (switchNote) readLines.push(switchNote);
   if (modelCheckLine) readLines.push(modelCheckLine);
   showResultModal('讀取' + (failed.length ? '完成（部分失敗）' : '完成'), failed.length === 0, readLines);
@@ -718,6 +763,7 @@ document.getElementById('btnWrite').addEventListener('click', async () => {
   const startIdx = state.isCAN ? 0 : 4;
   const countWritable = (lst) => lst.slice(startIdx).filter(item => {
     const hr = state.hrList.find(h => h.address === item.address);
+    if (lst === state.hrList && OPTIONAL_ADDRESSES[item.address] && !hr?.valueKnown) return false;
     return !hr?.production && item.address > 0x0020;
   }).length;
   const filterNote = state.isCAN
@@ -779,6 +825,7 @@ document.getElementById('btnWrite').addEventListener('click', async () => {
   // ────────────────────────────────────────────────────────────
 
   const failed   = [];
+  const unsupported = [];   // OPTIONAL_ADDRESSES 中此韌體沒有的位址（寫入 0x86 且讀取 0x83）
   let   count    = 0;
 
   // 預先過濾實際寫入清單（排除 production 與唯讀地址 ≤ 0x0020）
@@ -788,6 +835,17 @@ document.getElementById('btnWrite').addEventListener('click', async () => {
     if (item.address <= 0x0020) return false;
     return true;
   });
+  // 「新韌體才有」的位址沒有實際值（舊韌體讀不到、舊 CONFIG 沒有這行）→ 不寫，控制器保留自己的值
+  const skippedOptional = choice === 'hr'
+    ? writeItems.filter(item => OPTIONAL_ADDRESSES[item.address] &&
+        !state.hrList.find(h => h.address === item.address)?.valueKnown).map(item => addrHex4(item.address))
+    : [];
+  if (skippedOptional.length) {
+    log('不寫入（沒有從裝置讀到或 CONFIG 沒有，保留控制器目前值）: ' + skippedOptional.join(', '));
+    for (let k = writeItems.length - 1; k >= 0; k--) {
+      if (skippedOptional.includes(addrHex4(writeItems[k].address))) writeItems.splice(k, 1);
+    }
+  }
   const total = writeItems.length;
   log('開始寫入... 共 ' + total + ' 個參數');
 
@@ -795,15 +853,30 @@ document.getElementById('btnWrite').addEventListener('click', async () => {
     const hrItem  = state.hrList.find(h => h.address === item.address);
     const addrHex = item.address.toString(16).toUpperCase().padStart(4, '0');
     const name    = hrItem?.name ?? '';
+    const opt     = OPTIONAL_ADDRESSES[item.address];
+    // 寫「回預設」值時韌體回填的是生效值，不比對回填值
+    const checkData = !(opt && opt.resetValue === (item.data & 0xFFFF));
 
-    const ok = await retryOp(3, () =>
+    let ok = await retryOp(3, () =>
       state.isCAN
-        ? writeCanParam(item.address, item.data)
-        : writeUartParam(item.address, item.data),
+        ? writeCanParam(item.address, item.data, checkData)
+        : writeUartParam(item.address, item.data, checkData),
       () => lastWriteRejected
     );
 
-    log(`  [${addrHex}] ${name} = ${item.data}  ${ok ? '✓' : '✗' + (lastWriteFail ? '（' + lastWriteFail + '）' : '')}`);
+    // 新韌體才有的位址被拒（0x86）：再讀一次，讀取也回 0x83 → 這版韌體沒有這個參數，略過
+    if (!ok && opt && lastWriteNak) {
+      const v = state.isCAN ? await readCanParam(item.address) : await readUartParam(item.address);
+      if (v === null && (state.isCAN ? lastCanReadRejected : lastUartReadRejected)) {
+        unsupported.push(addrHex);
+        log(`  [${addrHex}] ${name}：此韌體沒有這個參數（${opt.since} 起才有），略過`);
+        count++;
+        setProgress(Math.round(count / total * 100), `${count}/${total}`);
+        continue;
+      }
+    }
+
+    log(`  [${addrHex}] ${name} = ${item.data}  ${ok ? '✓' + (!checkData && lastWriteResp ? '（回預設，回應 ' + lastWriteResp + '）' : '') : '✗' + (lastWriteFail ? '（' + lastWriteFail + '）' : '')}`);
 
     if (!ok) {
       failed.push(addrHex);
@@ -849,10 +922,12 @@ document.getElementById('btnWrite').addEventListener('click', async () => {
 
   const writeLines = [
     '共 ' + total + ' 個參數',
-    '成功: ' + (total - failed.length) + ' 個',
+    '成功: ' + (total - failed.length - unsupported.length) + ' 個',
     '失敗: ' + failed.length + ' 個',
   ];
   if (failed.length) writeLines.push('失敗位址: ' + failed.join(', '));
+  if (unsupported.length) writeLines.push('此韌體沒有的參數（略過，不算失敗）: ' + unsupported.join(', '));
+  if (skippedOptional.length) writeLines.push('沒有實際值、未寫入（保留控制器目前值）: ' + skippedOptional.join(', '));
   writeLines.push('儲存(Save): ' + saveMsg);
   if (reloadMsg) writeLines.push('重新載入(reLoad): ' + reloadMsg);
   showResultModal('寫入' + (failed.length || !saveOk ? '完成（部分失敗）' : '完成'), failed.length === 0 && saveOk === true, writeLines);
@@ -896,7 +971,11 @@ function describeCanSkips(foreignIds, staleCount) {
 // UART 回應的位址或功能碼不符時（前一筆逾時後遲到的殘留回應），最多再讀幾筆。
 const UART_STALE_MAX_SKIP = 3;
 
+// 最後一次 readUartParam 失敗是裝置回 0x83（地址不支援）— 結果固定，呼叫端不必重試。
+let lastUartReadRejected = false;
+
 async function readUartParam(address) {
+  lastUartReadRejected = false;
   state.serial.clearBuffer();
   await state.serial.write(buildUartRead(address));
   for (let skipped = 0; skipped < UART_STALE_MAX_SKIP; skipped++) {
@@ -906,7 +985,8 @@ async function readUartParam(address) {
     if (r.address === undefined) return null;   // 長度不足 / CRC 錯誤
     // 回應須為讀取 (FC 0x03 或其例外 0x83) 且位址回音與請求相同，否則是殘留回應
     if ((r.func & 0x7F) !== 0x03 || r.address !== (address & 0xFFFF)) continue;
-    return r.error ? null : r.data;
+    if (r.error) { lastUartReadRejected = true; return null; }
+    return r.data;
   }
   return null;
 }
@@ -956,6 +1036,8 @@ async function readCanParam(address) {
 // lastWriteRejected = 裝置明確拒絕或回填值不同 — 結果固定，呼叫端不必重試。
 let lastWriteFail = null;
 let lastWriteRejected = false;
+// lastWriteNak = 裝置回 0x86（不是回填值不同）；新韌體才有的位址據此判斷是否為舊韌體。
+let lastWriteNak = false;
 // 最後一次採用的寫入回應訊框（hex），供 SAVE 等需要顯示回應內容的地方 log。
 let lastWriteResp = null;
 
@@ -964,6 +1046,7 @@ function acceptWriteEcho(rejected, echoed, sent, checkData) {
   if (rejected) {
     lastWriteFail = '裝置回 0x86：拒絕寫入';
     lastWriteRejected = true;
+    lastWriteNak = true;
     return false;
   }
   // 韌體寫入成功時回填實際生效值；不同代表被截斷或修正（例如 uint8 寫入 >255）
@@ -979,6 +1062,7 @@ async function writeUartParam(address, data, checkData = true) {
   data &= 0xFFFF;
   lastWriteFail = null;
   lastWriteRejected = false;
+  lastWriteNak = false;
   lastWriteResp = null;
   state.serial.clearBuffer();
   await state.serial.write(buildUartWrite(address, data));
@@ -1000,6 +1084,7 @@ async function writeCanParam(address, data, checkData = true) {
   data &= 0xFFFF;
   lastWriteFail = null;
   lastWriteRejected = false;
+  lastWriteNak = false;
   lastWriteResp = null;
   state.serial.clearBuffer();
   await state.serial.write(buildCanWrite(address, data));
@@ -1083,7 +1168,9 @@ async function readDeviceSig() {
     if (val === null || val === false) return { sig: null, failedIdx: i };
     items.push({ data: val });
   }
-  return { sig: decodeSig(items) };
+  const sig = decodeSig(items);
+  setCtrlFw(sig);   // the controller temperature offset follows the SIG (mosOffset)
+  return { sig };
 }
 
 async function retryOp(maxRetries, fn, stopIf = null) {
@@ -1223,6 +1310,9 @@ async function onSetBitClick(idx) {
 }
 
 function onParamChange(idx, val) {
+  // 手動輸入的值算「實際值」：新韌體才有的位址也會寫入 / 匯出
+  state.hrList[idx].valueKnown  = true;
+  state.hrList[idx].unsupported = false;
   // If showPara mode, also update paraList
   if (state.showPara) {
     const item = state.hrList[idx];
@@ -1719,7 +1809,7 @@ document.querySelectorAll('[data-close="modalDriverStatus"]').forEach(btn => {
   });
 });
 
-function startDrvMonitor() {
+async function startDrvMonitor() {
   drvMonitorActive = true;
   const btn = document.getElementById('btnDrvMonitor');
   btn.textContent = '⏹ 停止監控';
@@ -1727,6 +1817,10 @@ function startDrvMonitor() {
   btn.classList.add('btn-danger');
   drvCurrentLog.length = 0;
   log('Driver Status 監控已開啟');
+  if (!ctrlFw.sig || !ctrlFw.version) await drvIdentify();
+  if (!drvMonitorActive) return;
+  log('控制器溫度偏移 −' + mosOffset(ctrlFw.sig, ctrlFw.version) +
+      '（SIG ' + (ctrlFw.sig || '未知') + '，版本 ' + (ctrlFw.version || '未知') + '）');
   drvMonitorLoop();
 }
 
@@ -1802,9 +1896,60 @@ function drvSet(id, txt) {
   if (el) el.textContent = txt;
 }
 
+// Controller (MOS) temperature, fault frame byte 4. The CAN protocol says °C + 40, but every controller shipped so
+// far sends °C + 36 (the CAN line up to v3.14, Schaca). ebike_g431 CAN-031 (NTC conversion redone) sends °C + 40.
+// The byte itself doesn't say which, so the offset follows the controller's SIG and firmware version (board #286 /
+// #303, Citty 2026-12-11: by firmware version). Same rule as the ToolR App (toolsb_gattc_gatts app/js/dash.js
+// MOS_40_FROM). Motor temperature (byte 5) has always been + 40.
+const MOS_OFF_OLD = 36, MOS_OFF_NEW = 40;
+// SIG -> first version that sends + 40, hex-coded like the controller's version words (0x0315 = v3.15).
+// ASSUMPTION: CAN-031 is not released yet; v3.15 is the release it is planned for (the same assumption as the App).
+// If it ships in another version, change the number here (and in the App's dash.js, tool_r toolr_analyzer.html).
+// A SIG that is not listed (Schaca ENEBDV04, UART lines) stays at + 36.
+const MOS_40_FROM = { ENEBDV02: 0x0315, ENEBDV12: 0x0315 };
+// The controller's version words are hex-coded: the hex digits are the version (MAJOR 0x0003, MINOR 0x0015 = v3.15)
+const fwVerText = (major, minor) =>
+  'V' + major.toString(16).toUpperCase().padStart(2, '0') + '.' + minor.toString(16).toUpperCase().padStart(2, '0');
+// version: "V03.15" (fwVerText). No SIG or no version known (not read yet, BLE, bootloader) -> + 36: that is what
+// every bike in the field sends today.
+function mosOffset(sig, version) {
+  const from = MOS_40_FROM[String(sig || '').trim().toUpperCase()];
+  const m = /^V([0-9A-F]{2})\.([0-9A-F]{2})/i.exec(String(version || '').trim());
+  if (from === undefined || !m) return MOS_OFF_OLD;
+  return parseInt(m[1] + m[2], 16) >= from ? MOS_OFF_NEW : MOS_OFF_OLD;
+}
+// What is known about the connected controller; cleared on disconnect, the version also after a burn
+const ctrlFw = { sig: null, version: null };
+function setCtrlFw(sig, version) {
+  if (sig !== undefined) ctrlFw.sig = sig && sig.length === 8 ? sig : null;
+  if (version !== undefined) ctrlFw.version = version || null;
+}
+
+// Driver Status needs the SIG and version for the temperature offset. Over the COM port, read whatever is missing
+// once when monitoring starts (SIG0~SIG3, then check_fw). Over BLE it is not asked: reading SIG0~SIG3 turns on the
+// ESP32 CAN ID filter, which drops the check_fw reply (0xB3), so BLE uses only what is already known.
+async function drvIdentify() {
+  if (state.serial === state.bleSerial) return;
+  try {
+    if (!ctrlFw.sig) {
+      const dev = await readDeviceSig();
+      if (dev.sig) setCtrlFw(dev.sig);
+    }
+    if (ctrlFw.sig && !ctrlFw.version) {
+      state.serial.clearBuffer();
+      await state.serial.write(buildBurnCanCheckFw(new Uint8Array(ctrlFw.sig.split('').map(c => c.charCodeAt(0)))));
+      await sleep(1);
+      const { r } = await readCanFrameById(0x000000B3, 1500);
+      // Only the application reports its own version ('@','A'); the bootloader doesn't run the temperature code
+      if (r && r.len >= 6 && r.data[0] + r.data[1] !== 130)
+        setCtrlFw(undefined, fwVerText(r.data[2] | (r.data[3] << 8), r.data[4] | (r.data[5] << 8)));
+    }
+  } catch { /* identification is best effort: the offset stays + 36 */ }
+}
+
 function drvUpdateFault(d) {
   const faultRag = (d[0] | (d[1] << 8)) >>> 0;
-  drvSet('drvDriverTemp', (d[4] - 40) + ' °C');
+  drvSet('drvDriverTemp', (d[4] - mosOffset(ctrlFw.sig, ctrlFw.version)) + ' °C');
   drvSet('drvMotorTemp',  (d[5] - 40) + ' °C');
   drvUpdateBits('drvFault', faultRag);
   drvUpdateBits('drvDRV',   faultRag);  // original uses fault_rag for DRV too
@@ -1863,6 +2008,257 @@ document.getElementById('btnDrvLogExport').addEventListener('click', () => {
   const ts = new Date().toISOString().slice(0,19).replace(/[T:]/g, '-');
   downloadText(csv, 'drive_current_' + ts + '.csv');
   log('電流 Log 已下載，共 ' + drvCurrentLog.length + ' 筆');
+});
+
+// ─────────────────────────────────────────────────────────────
+//  Fault history  (UART + CAN) — 0x0091 fault / 0x0092 warning bitmaps
+//  Clear = 0x0090 = 0xC (RAM) then 0x0555 = 1 (save). Schaca firmware
+//  saves by itself on 0x0090, so wait for 0x0555 to go idle first.
+// ─────────────────────────────────────────────────────────────
+const FH_ADDR_CLEAR = 0x0090;
+const FH_ADDR_FAULT = 0x0091;
+const FH_ADDR_WARN  = 0x0092;
+const FH_CLEAR_CODE = 0xC;
+
+// Bit names follow each line's mc_fetal_err_t / mc_normal_err_t (mc_parameter.h).
+// CAN Err codes = KD meter table (same as the ride-log analyzer); the other lines' meters differ.
+const FH_FAULT_BITS = [
+  ['過電流 OCP', 50], ['過電壓 OVP', 51], ['欠電壓 UVP', 52], ['運放電路錯誤 OPAMP', 53],
+  ['霍爾連線錯誤', 54], ['相線錯誤', 55], ['電子鎖錯誤', 56], ['踏頻感測器錯誤', 57],
+  ['力矩感測器錯誤', 58], ['油門錯誤', 59], ['霍爾換相錯誤', 60], ['通訊錯誤', 61],
+  ['啟動運轉錯誤', null],
+];
+const FH_WARN_BITS_CAN = [
+  ['控制器（MOS）過溫', 62], ['馬達過溫', 63], ['馬達堵轉', 64], ['輪鼓鎖錯誤', 65],
+  ['輪速感測器錯誤', 66], ['輪速與馬達不符', null], ['Flash 讀取錯誤', null],
+];
+// UART swaps the two over-temperature bits, has no warning bit5 and no fault bit12
+const FH_WARN_BITS_UART = [
+  ['馬達過溫', null], ['控制器（MOS）過溫', null], ['馬達堵轉', null], ['輪鼓鎖錯誤', null],
+  ['輪速感測器錯誤', null], null, ['Flash 讀取錯誤', null],
+];
+
+const FH_LINES = {
+  CAN: {
+    label: 'CAN', showCodes: true, fault: FH_FAULT_BITS, warn: FH_WARN_BITS_CAN, caution: false,
+    note: 'CAN 韌體 v3.14 起，紀錄存在 flash（fault journal），斷電不會消失。' +
+          '只有讓控制器停機（進入 FAULT）的故障才會記，而且要停機約 2 秒後、馬達停止、電壓高於 24 V 時才寫入。',
+  },
+  SCHACA: {
+    label: 'Schaca', showCodes: false, fault: FH_FAULT_BITS, warn: FH_WARN_BITS_CAN, caution: false,
+    note: 'Schaca 韌體 v3.09 起紀錄存在 flash，斷電不會消失；v3.08 以前不記錄，讀到 0 不代表沒發生過故障。',
+  },
+  UART: {
+    label: 'UART', showCodes: false, fault: FH_FAULT_BITS.slice(0, 12), warn: FH_WARN_BITS_UART, caution: true,
+    note: 'UART 韌體（到 v3.14 為止）沒有記錄故障歷史的功能，這裡讀到的一律是 0，不代表沒發生過故障。',
+  },
+};
+
+let fhRunning = false;
+let fhLine = null;   // key of FH_LINES for the connected controller
+
+/** SIG product ID → FH_LINES key; falls back to the selected model when the SIG read fails. */
+function fhLineOf(sig) {
+  const id = (sig || '').slice(0, 8);
+  if (/^ENEBDV(01|11)$/.test(id)) return 'UART';
+  if (id === 'ENEBDV04') return 'SCHACA';
+  if (/^ENEBDV(02|12)$/.test(id)) return 'CAN';
+  const model = currentModel();
+  return model === 'ENEBDV01' ? 'UART' : model === 'ENEBDV04' ? 'SCHACA' : state.isCAN ? 'CAN' : 'UART';
+}
+
+function fhReadReg(addr) {
+  return retryOp(3,
+    () => state.isCAN ? readCanParam(addr) : readUartParam(addr),
+    () => state.isCAN ? lastCanReadRejected : lastUartReadRejected);
+}
+
+function fhSetStatus(text, kind = '') {
+  const el = document.getElementById('fhStatus');
+  el.textContent = text;
+  el.className = 'fh-status' + (kind ? ' ' + kind : '');
+}
+
+function fhSetButtons() {
+  const connected = !!(state.serial && state.serial.isOpen);
+  ['btnFhRead', 'btnFhClear'].forEach(id => {
+    document.getElementById(id).disabled = fhRunning || !connected;
+  });
+}
+
+/** Names of the set bits ([] = none); undefined bits are listed as such. */
+function fhSetBitNames(val, bits) {
+  const out = [];
+  for (let b = 0; b < 16; b++) {
+    if (!((val >> b) & 1)) continue;
+    out.push(bits[b] ? bits[b][0] : `bit${b}（未定義）`);
+  }
+  return out;
+}
+
+function fhRenderList(listId, rawId, val, bits, showCodes) {
+  const ul = document.getElementById(listId);
+  ul.innerHTML = '';
+  const n = Math.max(bits.length, val === null ? 0 : 32 - Math.clz32(val));
+  for (let b = 0; b < n; b++) {
+    const def = bits[b];
+    const on = val !== null && ((val >> b) & 1) === 1;
+    if (!def && !on) continue;
+    const li = document.createElement('li');
+    li.classList.toggle('on', on);
+    const name = document.createElement('span');
+    name.textContent = def ? def[0] : `bit${b}（未定義）`;
+    li.appendChild(name);
+    const code = document.createElement('span');
+    code.className = 'fh-code';
+    code.textContent = showCodes && def && def[1] ? 'Err ' + def[1] : 'bit' + b;
+    li.appendChild(code);
+    ul.appendChild(li);
+  }
+  document.getElementById(rawId).textContent = val === null ? '讀取失敗' : fmtHex(val, 4);
+}
+
+function fhRender(fault, warn) {
+  const line = FH_LINES[fhLine] || FH_LINES.CAN;
+  fhRenderList('fhFaultList', 'fhFaultRaw', fault, line.fault, line.showCodes);
+  fhRenderList('fhWarnList',  'fhWarnRaw',  warn,  line.warn,  line.showCodes);
+  const sum = document.getElementById('fhSummary');
+  if (fault === null || warn === null) {
+    sum.textContent = '讀取失敗';
+    sum.className = 'fh-summary bad';
+    return;
+  }
+  const names = [...fhSetBitNames(fault, line.fault), ...fhSetBitNames(warn, line.warn)];
+  sum.textContent = names.length ? `曾發生 ${names.length} 種：${names.join('、')}` : '沒有紀錄';
+  sum.className = 'fh-summary ' + (names.length ? 'warn' : 'ok');
+}
+
+async function fhRead() {
+  const sigRes = await readDeviceSig();
+  fhLine = fhLineOf(sigRes.sig);
+  const line = FH_LINES[fhLine];
+  const id = sigRes.sig ? sigRes.sig.slice(0, 8) : '';
+  document.getElementById('fhLineBadge').textContent = (id ? id + ' · ' : '') + line.label;
+  const note = document.getElementById('fhNote');
+  note.textContent = line.note;
+  note.className = 'fh-note' + (line.caution ? ' warn' : '');
+
+  const fault = await fhReadReg(FH_ADDR_FAULT);
+  const warn  = await fhReadReg(FH_ADDR_WARN);
+  fhRender(fault, warn);
+  if (fault === null || warn === null) {
+    const why = state.isCAN
+      ? (lastCanReadFail || '無回應')
+      : (lastUartReadRejected ? '裝置回 0x83：不支援此地址' : '無回應');
+    log(`故障歷史讀取失敗（${why}）`);
+    return null;
+  }
+  const names = [...fhSetBitNames(fault, line.fault), ...fhSetBitNames(warn, line.warn)];
+  log(`故障歷史（${id || line.label}）：Fault ${fmtHex(fault, 4)} · Warning ${fmtHex(warn, 4)}` +
+      (names.length ? ' → ' + names.join('、') : '，沒有紀錄'));
+  return { fault, warn };
+}
+
+/** Wait until 0x0555 reads 0 (Schaca starts a save on 0x0090 by itself). */
+async function fhWaitFlashIdle() {
+  const deadline = Date.now() + FLASH_POLL_TIMEOUT_MS;
+  let last = null;
+  do {
+    const v = state.isCAN ? await readCanParam(FLASH_FLAG_ADDR) : await readUartParam(FLASH_FLAG_ADDR);
+    if (v === 0) return { ok: true };
+    if (v !== null) last = v;
+    // any other value (0xEE = a previous save failed) is not "busy": 0x0555 = 1 retries the save
+    if (v !== null && v !== 1 && v !== 2) return { ok: true, last };
+    await sleep(200);
+  } while (Date.now() < deadline);
+  return { ok: false, last };
+}
+
+async function fhRun(fn) {
+  if (fhRunning || isOperationRunning()) return;
+  if (!state.serial.isOpen) { alert('請先開啟連線'); return; }
+  fhRunning = true;
+  setBusy(true);
+  fhSetButtons();
+  try {
+    await fn();
+  } catch (e) {
+    fhSetStatus('錯誤：' + (e.message || e), 'bad');
+    log('故障歷史：' + (e.message || e));
+  } finally {
+    fhRunning = false;
+    setBusy(false);
+    fhSetButtons();
+  }
+}
+
+async function fhDoRead() {
+  fhSetStatus('讀取中…');
+  const r = await fhRead();
+  fhSetStatus(r ? '讀取時間 ' + new Date().toLocaleTimeString() : '讀取失敗，請確認連線後再試一次。', r ? '' : 'bad');
+}
+
+async function fhDoClear() {
+  const msg =
+    '清除控制器的故障歷史？\n\n' +
+    '• 0x0091／0x0092 會歸零並存進 flash，清掉後無法復原。\n' +
+    '• 存檔會把控制器 RAM 裡目前的參數一起寫進 flash（等同存一次參數）。如果剛才寫入過參數但不想保留，請先取消。\n' +
+    '• 車子要停著、馬達不轉時控制器才會存檔。';
+  if (!confirm(msg)) return;
+
+  log('清除故障歷史：寫入 0x0090 = 0xC');
+  fhSetStatus('清除中：寫入 0x0090 = 0xC …');
+  // CAN v3.14 echoes 0 for a 0x0090 write, so the echo is not compared
+  const okClr = await retryOp(3,
+    () => state.isCAN
+      ? writeCanParam(FH_ADDR_CLEAR, FH_CLEAR_CODE, false)
+      : writeUartParam(FH_ADDR_CLEAR, FH_CLEAR_CODE, false),
+    () => lastWriteRejected);
+  if (!okClr) {
+    fhSetStatus('清除失敗：0x0090 寫入未被接受（' + (lastWriteFail || '無回應') + '）', 'bad');
+    log('清除故障歷史失敗：0x0090 ' + (lastWriteFail || '無回應'));
+    return;
+  }
+
+  fhSetStatus('清除中：等待控制器存檔閒置 …');
+  const idle = await fhWaitFlashIdle();
+  if (!idle.ok) {
+    const why = idle.last === null ? '0x0555 讀取無回應' : `0x0555 一直是 ${idle.last}（存檔進行中，車子可能沒停）`;
+    fhSetStatus('清除未完成：' + why + '。紀錄只清了 RAM，斷電後會回來。', 'bad');
+    log('清除故障歷史未完成：' + why);
+    return;
+  }
+
+  fhSetStatus('清除中：存檔（0x0555 = 1）…');
+  const r = await runFlashCommand(1);
+  logFlashResult('清除故障歷史 存檔', r);
+  if (!r.ok) {
+    fhSetStatus('清除未完成：存檔失敗（' + r.msg + '）。紀錄只清了 RAM，斷電後會回來；請確認車子停著再試一次。', 'bad');
+    return;
+  }
+
+  const after = await fhRead();
+  if (!after) {
+    fhSetStatus('已存檔，但讀回失敗，請按「重新讀取」確認。', 'bad');
+  } else if (after.fault || after.warn) {
+    fhSetStatus('已存檔，但讀回不是 0：清除後又記到故障（目前可能仍有故障存在）。', 'bad');
+  } else {
+    fhSetStatus('已清除並存檔（' + new Date().toLocaleTimeString() + '）。', 'ok');
+  }
+}
+
+document.getElementById('btnFaultHistory').addEventListener('click', () => {
+  if (!state.serial.isOpen) { alert('請先開啟連線'); return; }
+  document.getElementById('modalFaultHistory').style.display = 'flex';
+  fhRun(fhDoRead);
+});
+document.getElementById('btnFhRead').addEventListener('click', () => fhRun(fhDoRead));
+document.getElementById('btnFhClear').addEventListener('click', () => fhRun(fhDoClear));
+document.querySelectorAll('[data-close="modalFaultHistory"]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (fhRunning) return;   // let the running read/clear finish first
+    document.getElementById('modalFaultHistory').style.display = 'none';
+  });
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -2294,6 +2690,8 @@ async function burnCheckFirmware(sig) {
       const minor = r.data[4] | (r.data[5] << 8);
       log('版本: V' + major.toString().padStart(2, '0') + '.' + minor.toString().padStart(2, '0') +
           (execState === 130 ? '  [Bootloader]' : '  [App]'));
+      // Only the application's own version sets the temperature offset (the bootloader doesn't run that code)
+      if (execState !== 130) setCtrlFw(undefined, fwVerText(major, minor));
       return execState === 130 ? 0 : 1;
     } else {
       await state.serial.write(buildBurnUartCheckFw(sig));
@@ -2720,6 +3118,7 @@ document.getElementById('btnBurn').addEventListener('click', async () => {
 
     setBurnProgress(100, '完成');
     log('✅ Burn Finished!  耗時: ' + burnElapsed());
+    setCtrlFw(undefined, null);   // new firmware: its version is read again before the temperature offset changes
 
     const jumpOk = await burnJumpToApp(sig);
     if (!jumpOk) log('⚠ Jump to App 失敗（燒錄已完成但無法驗證）');
