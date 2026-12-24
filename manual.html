@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Endex eBike Tool — 操作說明書 v1.5.23</title>
+<title>Endex eBike Tool — 操作說明書 v1.5.24</title>
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -111,8 +111,8 @@ kbd{display:inline-block;background:#e2e8f0;border:1px solid #cbd5e1;border-bott
 <div class="cover">
   <div class="cover-logo">Endex eBike Tool</div>
   <div class="cover-sub">電動自行車控制器參數設定工具</div>
-  <div class="cover-ver">操作說明書 v1.5.23</div>
-  <div class="cover-date">2026-12-09</div>
+  <div class="cover-ver">操作說明書 v1.5.24</div>
+  <div class="cover-date">2026-12-24</div>
 </div>
 
 <!-- TOC -->
@@ -738,6 +738,17 @@ Key_production=False</pre>
   </thead>
   <tbody>
     <tr>
+      <td><strong>v1.5.24</strong></td>
+      <td>2026-12-24</td>
+      <td>
+        <ul>
+          <li>兩條開發線合併成一版：上游 master 的 v1.5.20（回充參數 0x0361／0x0362）與測試站線的 v1.5.20～v1.5.23（0x0125、新韌體才有的位址、故障歷史）。兩邊都用過「v1.5.20」這個版號但內容不同，下面兩列分別標示「上游版」與「測試站版」；合併後的內容以本版為準</li>
+          <li>標準 CAN 設定檔（<code>parameter.ini</code>）新增 0x0373「MOS Derate Start Temp」（控制器開始降電流的溫度，°C）：有效值 40–70，0 = 用內建預設（500 W 板 55、1 kW 板 60）；預設隱藏（工程模式才看得到）。CAN 韌體 v3.15 起才有，舊韌體拒絕時略過、不算失敗。UART 與 Schaca 設定檔沒有這一項。沒設過的控制器讀回 255（等同 0），因為超出 0–70 會顯示成紅色超出範圍，屬已知現象</li>
+          <li>Driver Status 的控制器溫度依機種與韌體版本解讀：CAN 線（ENEBDV02／12）v3.15 起讀值減 40，其餘（含讀不到 SIG 或版本時）減 36；馬達溫度維持減 40</li>
+        </ul>
+      </td>
+    </tr>
+    <tr>
       <td><strong>v1.5.23</strong></td>
       <td>2026-12-09</td>
       <td>
@@ -749,7 +760,7 @@ Key_production=False</pre>
       </td>
     </tr>
     <tr>
-      <td><strong>v1.5.20</strong></td>
+      <td><strong>v1.5.20</strong><br>上游版</td>
       <td>2026-12-07</td>
       <td>
         <ul>
@@ -770,7 +781,7 @@ Key_production=False</pre>
       </td>
     </tr>
     <tr>
-      <td><strong>v1.5.20</strong></td>
+      <td><strong>v1.5.20</strong><br>測試站版</td>
       <td>2026-12-04</td>
       <td>
         <ul>
@@ -1152,7 +1163,7 @@ Key_production=False</pre>
 </table>
 
 <div style="margin-top:60px;padding-top:20px;border-top:1px solid var(--border);text-align:center;color:var(--text-dim);font-size:12px">
-  Endex eBike Tool 操作說明書 v1.5.23 &nbsp;｜&nbsp; 2026-12-09
+  Endex eBike Tool 操作說明書 v1.5.24 &nbsp;｜&nbsp; 2026-12-24
 </div>
 
 </div>
