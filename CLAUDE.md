@@ -23,6 +23,7 @@ There is no build, lint, or test tooling (no `package.json`); verification is ma
 
 - **Version bump**: a release updates `APP_VERSION` in `js/app.js`, the "currently vX" note at the top of this file, *and* `manual.html` (the `<title>`, the cover `cover-ver`/`cover-date` lines, the footer version/date line, and a new row at the top of the changelog table describing the change in zh-TW).
 - **Parameter INI edits**: `js/paramData.js` holds a verbatim copy (as a JSON-escaped one-line string) of `parameter_ENEBDV01.ini` and `parameter_ENEBDV04.ini`. Any edit to those files must be mirrored there, or `file://` users silently get the stale version. The default `parameter.ini` is not embedded.
+- **Firmware sync**: INI names, units and tooltips follow the firmware repo (ebike_g431, `ReleaseNotes/parameter_map.md` on the line's branch, e.g. `Release_EndexCAN`). Only change the variant(s) for the line whose firmware actually changed. Tooltips are written in English. Firmware-driven changes arrive as GitHub issues labelled `fw-sync` / `INI`, and the fixing commit ends its message with `Closes #N`.
 
 ## Architecture
 
@@ -109,6 +110,10 @@ Each parameter entry from `parameter.ini` becomes an HRItem with: `name`, `addre
 | `Ctrl+D` | Toggle debug mode |
 
 These shortcuts apply regardless of transport channel — there are no BLE-specific shortcuts.
+
+### CONFIG .txt (Import / Export)
+
+Parameter values travel between tools as CONFIG .txt files: one `AAAADDDD` line per register (4 hex digits address + 4 hex digits value), CRLF line endings, no trailing blank line. Files from the legacy Windows tool (ToolsR) are in circulation, and that tool won't read files that break this format. `parseConfigTxt()` / `serializeConfigTxt()` live in `ini.js`. On import (`btnImport` in app.js), the file goes into `hrList`, or into the `paraList` diff slot when `state.showPara` is set. Addresses not in `hrList` are logged as 多餘地址 and **not written**. Addresses the firmware has retired go in `RETIRED_ADDRESSES` (currently `0x0416` → use `0x0410`), and those also log a ⚠ warning. When firmware retires an address, add it there rather than special-casing the import.
 
 ### INI Caching
 
