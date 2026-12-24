@@ -115,6 +115,16 @@ These shortcuts apply regardless of transport channel — there are no BLE-speci
 
 Parameter values travel between tools as CONFIG .txt files: one `AAAADDDD` line per register (4 hex digits address + 4 hex digits value), CRLF line endings, no trailing blank line. Files from the legacy Windows tool (ToolsR) are in circulation, and that tool won't read files that break this format. `parseConfigTxt()` / `serializeConfigTxt()` live in `ini.js`. On import (`btnImport` in app.js), the file goes into `hrList`, or into the `paraList` diff slot when `state.showPara` is set. Addresses not in `hrList` are logged as 多餘地址 and **not written**. Addresses the firmware has retired go in `RETIRED_ADDRESSES` (currently `0x0416` → use `0x0410`), and those also log a ⚠ warning. When firmware retires an address, add it there rather than special-casing the import.
 
+### Firmware-Only Addresses (`OPTIONAL_ADDRESSES`)
+
+Some INI rows exist only on newer firmware. They are listed in `OPTIONAL_ADDRESSES` in app.js: `0x0125` (CAN / UART 3.15), `0x0373` (CAN 3.15), and `0x041B`/`0x041C` (Schaca 3.09). When firmware adds a new address, add it to the INI **and** to this map, or older controllers will report read/write failures.
+- **Read**: if the device answers 0x83, the read failed because the address isn't supported (`lastCanReadRejected` / `lastUartReadRejected`). The item is then marked `unsupported`, shown blank with the 此韌體無 placeholder, and not counted as a failure.
+- **Write / export**: these addresses are written and exported only when `item.valueKnown` is set, which happens on a device read, a CONFIG import, or a manual edit (`onParamChange`). Otherwise the controller keeps its own value. The table default is never sent, because writing 0 to `0x0125` turns compensation off. A 0x86 write reject (`lastWriteNak`) followed by a 0x83 re-read counts as skipped, not failed, so it doesn't trigger the "write failed, SAVE anyway?" prompt.
+- **`resetValue`**: when this value is written (`0x0125` = `0xFFFF` → board default), the write echo is not compared, because the firmware echoes the effective value instead.
+- `valueKnown` lives on the HRItem, so it is lost whenever `hrList` is rebuilt (INI reload, Config editor save). The address is then skipped until it is read again, which errs on the safe side.
+- In ui.js, leaving a field without changing it does not commit. Without that check, a table default would be marked `valueKnown`. Enter still commits.
+- Bulk write does not check `upper`/`lower` bounds. A `0x0373` that was never set reads back `255`, which is shown red as out of range. The firmware treats 255 like `0` (built-in default), and the echo matches, so writing it back is harmless.
+
 ### INI Caching
 
 Parsed INI files are cached in `localStorage` under `endex_page_ini` and `endex_parameter_ini` (the latter suffixed `_<model>` per selected model, via `lsParamKey()`/`lsParamNameKey()` in `app.js`). The Config editor modal allows in-browser editing and saving of these cached values.
