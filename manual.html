@@ -749,6 +749,18 @@ Key_production=False</pre>
       </td>
     </tr>
     <tr>
+      <td><strong>v1.5.20</strong></td>
+      <td>2026-12-07</td>
+      <td>
+        <ul>
+          <li>標準 CAN 設定檔（<code>parameter.ini</code>）依 CAN 韌體 v3.14（Release_EndexCAN <code>37558704</code>）更新回充參數（Issue #5）：0x0361 為回充 q 軸電流上限（0.01 A），0x0362 改名「Recharge battery max current」、單位由 W 改為 0.01 A（回充電池電流上限）；兩者 0 = 不回充，同為 0 時韌體進入絕對不回灌模式；要回到 v3.13 以前的回充行為請設 0x0361 = 320、0x0362 = 300。v1.5.19 誤標為「目前韌體未使用」（當時對照的韌體版本早於 v3.14），一併更正</li>
+          <li>0x0361／0x0362 取消隱藏：v3.14 起會影響停車與限速時是否回充，使用者模式也可看到與修改</li>
+          <li>0x0108 說明補充：低半字節 = 2 的停車制動自 CAN v3.14 起受 0x0361／0x0362 限制，任一為 0 時等同 1</li>
+          <li>UART（ENEBDV01/11）與 Schaca（ENEBDV04）設定檔不變：兩條線韌體的 0x0361／0x0362 仍為舊定義</li>
+        </ul>
+      </td>
+    </tr>
+    <tr>
       <td><strong>v1.5.21</strong></td>
       <td>2026-12-04</td>
       <td>

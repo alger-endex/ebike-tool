@@ -88,6 +88,13 @@ Each parameter entry from `parameter.ini` becomes an HRItem with: `name`, `addre
 - **BLE-CAN**: reuses the CAN Tool_R framing over the `BleManager` channel instead of Web Serial.
 - Also builds: driver-status CAN requests (fault/status/assist/distance), motor calibration start/poll commands, SIG/SN string encode-decode, and the firmware burn protocol (separate command set per channel: UART, CAN, BLE-CAN — CRC32 poly `0x19041383`).
 
+### CAN Bus Gotchas
+
+- **ESP32 CAN ID filter (BLE only)**: the ESP32 bridge turns on a CAN ID filter once it sees a `0x03002050` parameter command, and after that it drops the `0xB2`/`0xB3` burn frames. So BLE firmware burn and Check Firmware must **not** read SIG0~SIG3 from the device (see `verifyHexSigWithDevice()` in app.js). Don't add parameter reads to the BLE burn path.
+- **BLE-CAN ACK parsing**: forwarded CAN frames (`0xFA 0x0D …`) can contain `0xF1` bytes. `findBleCanAckStart()` in ble.js skips over those frames so they aren't mistaken for an ACK.
+- **Torque sensor**: it broadcasts `0x18F50133` on its own (nobody requests it). Sending `0x08F20020` with D0=`0xF0` silences it (stops the broadcast) and D0=`0xF1` resumes it. On a CAN connect, `tsDetect()` only listens. If the "auto silent" checkbox is set (`endex_ts_auto_silent` in localStorage), F0 is sent at most once per connection. If `#chkTsResumeAfterBurn` is checked, F1 is sent after a successful CAN burn. These broadcasts share the bus, so check_fw ignores responses from other CAN IDs.
+- `applyChannelSelection()` resets `#selBurnMode` whenever the channel changes: BLE sets it to `blecan`, COM sets it to `uart`.
+
 ### Operating Modes & Keyboard Shortcuts
 
 | Shortcut | Action |
