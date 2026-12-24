@@ -119,6 +119,9 @@ function buildParamRow(item, idx, onParamChange, onSetBitClick) {
       if (e.key === 'Enter') commitInput(item, idx, valueEl.value, onParamChange);
     });
     valueEl.addEventListener('blur', function() {
+      // Leaving a field without changing it is not an edit: committing here would mark a table default as a real
+      // value (valueKnown), so an optional address such as 0x0125 would be written as 0. Enter still commits.
+      if (valueEl.value === valueEl.dataset.prev) return;
       commitInput(item, idx, valueEl.value, onParamChange);
     });
   } else {
