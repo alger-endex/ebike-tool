@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Endex eBike Tool — 操作說明書 v1.5.24</title>
+<title>Endex eBike Tool — 操作說明書 v1.5.25</title>
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -111,7 +111,7 @@ kbd{display:inline-block;background:#e2e8f0;border:1px solid #cbd5e1;border-bott
 <div class="cover">
   <div class="cover-logo">Endex eBike Tool</div>
   <div class="cover-sub">電動自行車控制器參數設定工具</div>
-  <div class="cover-ver">操作說明書 v1.5.24</div>
+  <div class="cover-ver">操作說明書 v1.5.25</div>
   <div class="cover-date">2026-12-24</div>
 </div>
 
@@ -738,6 +738,15 @@ Key_production=False</pre>
   </thead>
   <tbody>
     <tr>
+      <td><strong>v1.5.25</strong></td>
+      <td>2026-12-24</td>
+      <td>
+        <ul>
+          <li>0x0373「MOS Derate Start Temp」讀回 255（沒設定過的控制器）時改以 0 顯示：韌體把 255 和 0 都當成「用內建預設」，意思相同。畫面不再顯示紅色超出範圍，寫入與匯出的值也是 0，不會再出現 <code>037300FF</code>；匯入含 <code>037300FF</code> 的舊 CONFIG 檔時同樣當成 0。讀取時 log 會註明「讀回 255（未設定），以 0（內建預設）顯示」</li>
+        </ul>
+      </td>
+    </tr>
+    <tr>
       <td><strong>v1.5.24</strong></td>
       <td>2026-12-24</td>
       <td>
@@ -1164,7 +1173,7 @@ Key_production=False</pre>
 </table>
 
 <div style="margin-top:60px;padding-top:20px;border-top:1px solid var(--border);text-align:center;color:var(--text-dim);font-size:12px">
-  Endex eBike Tool 操作說明書 v1.5.24 &nbsp;｜&nbsp; 2026-12-24
+  Endex eBike Tool 操作說明書 v1.5.25 &nbsp;｜&nbsp; 2026-12-24
 </div>
 
 </div>

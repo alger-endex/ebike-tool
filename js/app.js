@@ -11,7 +11,7 @@
 
 // All dependencies loaded via <script> tags in index.html
 
-const APP_VERSION = 'v1.5.24';
+const APP_VERSION = 'v1.5.25';
 
 // ─────────────────────────────────────────────────────────────
 //  Application state
@@ -467,11 +467,18 @@ const RETIRED_ADDRESSES = {
 // - resetValue：寫這個值代表「回韌體預設」，韌體回填的是生效值，所以不比對回填值。
 const OPTIONAL_ADDRESSES = {
   0x0125: { since: 'CAN / UART 3.15', resetValue: 0xFFFF },
-  0x0373: { since: 'CAN 3.15' },
+  // unsetValue：沒設定過的控制器讀回這個值（舊 flash 頁面是 0xFF），韌體當成 0（內建預設）
+  0x0373: { since: 'CAN 3.15', unsetValue: 0xFF },
   0x041B: { since: 'Schaca 3.09' },
   0x041C: { since: 'Schaca 3.09' },
 };
 const addrHex4 = a => a.toString(16).toUpperCase().padStart(4, '0');
+
+// 讀取 / 匯入時把 unsetValue 換成等義的 0：不會顯示超出範圍，寫回與匯出也是 0 而不是 0xFF
+function normalizeUnset(address, data) {
+  const opt = OPTIONAL_ADDRESSES[address];
+  return opt && opt.unsetValue !== undefined && data === opt.unsetValue ? 0 : data;
+}
 
 document.getElementById('btnImport').addEventListener('click', () => {
   pickFile('.txt,.csv', async (file) => {
@@ -483,7 +490,8 @@ document.getElementById('btnImport').addEventListener('click', () => {
     if (!state.showPara) state.dataImport1 = [];
     else                 state.dataImport2 = [];
 
-    for (const { address, data } of entries) {
+    for (const { address, data: rawData } of entries) {
+      const data = normalizeUnset(address, rawData);
       const item = state.hrList.find(h => h.address === address);
       if (!item) {
         const addrHex = address.toString(16).toUpperCase().padStart(4, '0');
@@ -639,7 +647,7 @@ async function performRead(isRetryAfterModelSwitch = false, switchNote = null) {
   for (let i = 0; i < total; i++) {
     const item = state.hrList[i];
     const failReasons = [];
-    const data = await retryOp(3, async () => {
+    const raw = await retryOp(3, async () => {
       if (!state.isCAN) return readUartParam(item.address);
       const v = await readCanParam(item.address);
       if (v === null && lastCanReadFail) failReasons.push(lastCanReadFail);
@@ -647,6 +655,8 @@ async function performRead(isRetryAfterModelSwitch = false, switchNote = null) {
     }, () => state.isCAN ? lastCanReadRejected : lastUartReadRejected);
     const rejected = state.isCAN ? lastCanReadRejected : lastUartReadRejected;
     const opt = OPTIONAL_ADDRESSES[item.address];
+    const data = raw === null ? null : normalizeUnset(item.address, raw);
+    if (data !== raw) log(`  ${addrHex4(item.address)} 讀回 ${raw}（未設定），以 0（內建預設）顯示`);
 
     if (data === null && opt && rejected) {
       // 舊韌體沒有這個位址：不算失敗；清掉舊值，寫入 / 匯出時略過

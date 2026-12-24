@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**Endex eBike Tool** (`APP_VERSION` in [js/app.js](js/app.js) — currently v1.5.24) — A browser-based parameter configuration and firmware management utility for eBike motor controllers. Communicates with controllers over UART or CAN (via Web Serial API) or over BLE (via Web Bluetooth, bridged to UART by an ESP32-H2).
+**Endex eBike Tool** (`APP_VERSION` in [js/app.js](js/app.js) — currently v1.5.25) — A browser-based parameter configuration and firmware management utility for eBike motor controllers. Communicates with controllers over UART or CAN (via Web Serial API) or over BLE (via Web Bluetooth, bridged to UART by an ESP32-H2).
 
 ## Running the App
 
@@ -123,7 +123,7 @@ Some INI rows exist only on newer firmware. They are listed in `OPTIONAL_ADDRESS
 - **`resetValue`**: when this value is written (`0x0125` = `0xFFFF` → board default), the write echo is not compared, because the firmware echoes the effective value instead.
 - `valueKnown` lives on the HRItem, so it is lost whenever `hrList` is rebuilt (INI reload, Config editor save). The address is then skipped until it is read again, which errs on the safe side.
 - In ui.js, leaving a field without changing it does not commit. Without that check, a table default would be marked `valueKnown`. Enter still commits.
-- Bulk write does not check `upper`/`lower` bounds. A `0x0373` that was never set reads back `255`, which is shown red as out of range. The firmware treats 255 like `0` (built-in default), and the echo matches, so writing it back is harmless.
+- **`unsetValue`**: a never-set controller reads this value back (`0x0373` = `0xFF`, from an old flash page), and the firmware treats it like `0` (built-in default). `normalizeUnset()` maps it to `0` on device read and CONFIG import. Without that mapping it would show red as out of range (bulk write doesn't check `upper`/`lower`), and `0xFF` would be written back and exported.
 
 ### INI Caching
 
